@@ -7,6 +7,7 @@ import * as nodemailer from 'nodemailer'
 import Parser from 'rss-parser'
 import * as cheerio from 'cheerio'
 import OpenAI from 'openai'
+import { NewsItem, AnalyzeResponse, normalizeAnalysis, sortNews, renderNewsItem } from './newsletter.js'
 
 
 dotenv.config()
@@ -26,16 +27,6 @@ const RSS_SOURCES = [
     { name: 'Variety Music', url: 'https://variety.com/c/music/feed/' }
 ]
 
-interface NewsItem {
-    source: string
-    title: string
-    link: string
-    summary: string
-    thumbnail: string
-    pubDate: Date
-    interestLevel?: number
-}
-
 interface UserData {
     email: string
     isSubscribed: boolean
@@ -44,12 +35,6 @@ interface UserData {
 interface AnalyzeRequest {
     title: string
     rawText: string
-}
-
-interface AnalyzeResponse {
-    isValid: boolean
-    summary: string
-    interestLevel?: number
 }
 
 async function analyzeNewsWithAI(request: AnalyzeRequest): Promise<AnalyzeResponse> {
@@ -88,10 +73,7 @@ async function analyzeNewsWithAI(request: AnalyzeRequest): Promise<AnalyzeRespon
         })
         
         const result = JSON.parse(completion.choices[0].message.content || '{}')
-        return {
-            isValid: result.isValid || false,
-            summary: result.summary || ''
-        }
+        return normalizeAnalysis(result)
         
     } catch (error) {
         logger.error('AI 분석 에러:', error)
@@ -224,15 +206,10 @@ async function getAllMusicNews(): Promise<NewsItem[]> {
     const allNews = results.flat()
     
     const uniqueNews = await removeDuplicateNews(allNews)
-    uniqueNews.sort((a, b) => {
-        if (b.interestLevel! === a.interestLevel!) {
-            return b.pubDate.getTime() - a.pubDate.getTime()
-        }
-        return (b.interestLevel! || 0) - (a.interestLevel! || 0)
-    })
+    const sortedNews = sortNews(uniqueNews)
     
     // 15개 필터링
-    return uniqueNews.slice(0, 15)
+    return sortedNews.slice(0, 15)
 }
 
 export const testCrawler = onRequest(async (req, res) => {
@@ -268,20 +245,7 @@ export const sendDailyMusicNews = onSchedule(
             
             if (emails.length === 0) return
             
-            const newsItemsHtml = newsData.map(item => `
-                <div style='margin-bottom: 40px; border-bottom: 1px solid #eee; padding-bottom: 30px;'>
-                    <div style='font-size: 11px; color: #ff0050; font-weight: 800; text-transform: uppercase; margin-bottom: 8px;'>
-                        ${item.source}
-                    </div>
-                    <a href='${item.link}' style='text-decoration: none; color: #111;'>
-                        <img src='${item.thumbnail}' style='width: 100%; border-radius: 12px; margin-bottom: 15px; box-shadow: 0 4px 12px rgba(0,0,0,0.05);' />
-                        <h3 style='margin: 0 0 12px 0; font-size: 22px; line-height: 1.3;'>${item.title}</h3>
-                    </a>
-                    <p style='font-size: 16px; color: #444; line-height: 1.6; margin: 0; word-break: keep-all;'>
-                        ${item.summary}
-                    </p>
-                </div>
-            `).join('')
+            const newsItemsHtml = newsData.map(renderNewsItem).join('')
             
             const today = new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' })
             
